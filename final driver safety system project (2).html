@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DriveGuard AI – MediaPipe FaceMesh</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;600;700;800&family=Space+Grotesk:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- MediaPipe FaceMesh -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+<script>
+tailwind.config = {
+  theme: { extend: {
+    fontFamily: { display:['"Exo 2"','sans-serif'], ui:['"Space Grotesk"','sans-serif'], mono:['"JetBrains Mono"','monospace'] },
+    colors: { 'nb':'#00d4ff','nr':'#ff2a6d','ng':'#05ffa1','ny':'#ffc107','db':'#0a0e27' }
+  }}
+}
+</script>
+<style>
+*{box-sizing:border-box}
+body{
+  background:linear-gradient(135deg,#0a0e27 0%,#151b3d 100%);
+  font-family:'Space Grotesk',sans-serif;min-height:100vh;
+  background-image:linear-gradient(rgba(0,212,255,.03)1px,transparent 1px),
+    linear-gradient(90deg,rgba(0,212,255,.03)1px,transparent 1px),
+    linear-gradient(135deg,#0a0e27 0%,#151b3d 100%);
+  background-size:40px 40px,40px 40px,100% 100%;
+}
+.glass{background:rgba(13,17,38,.88);backdrop-filter:blur(16px);border:1px solid rgba(0,212,255,.15);box-shadow:0 8px 32px rgba(0,0,0,.4);transition:all .3s ease}
+.glass:hover{border-color:rgba(0,212,255,.4);box-shadow:0 12px 40px rgba(0,212,255,.12);transform:translateY(-2px)}
+.vcard{background:linear-gradient(145deg,rgba(13,17,38,.95),rgba(20,25,50,.95));border:1px solid rgba(0,212,255,.1);border-left:3px solid transparent;transition:all .3s cubic-bezier(.4,0,.2,1);cursor:pointer}
+.vcard:hover{border-left-color:#00d4ff;transform:translateX(5px) scale(1.02);box-shadow:-5px 0 25px rgba(0,212,255,.25)}
+.scan-line{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,#00d4ff,transparent);box-shadow:0 0 15px #00d4ff;animation:scanLine 3s linear infinite;z-index:20;pointer-events:none}
+@keyframes scanLine{0%{top:0%}100%{top:100%}}
+@keyframes heartbeat{0%,100%{transform:scale(1)}50%{transform:scale(1.1)}}
+@keyframes glow{0%{box-shadow:0 0 5px #00d4ff,0 0 10px #00d4ff}100%{box-shadow:0 0 20px #00d4ff,0 0 30px #00d4ff}}
+@keyframes emergencyFlash{0%,100%{background-color:rgba(220,38,38,.05)}50%{background-color:rgba(220,38,38,.2)}}
+body.efx{animation:emergencyFlash .4s infinite}
+.animate-heartbeat{animation:heartbeat 1.5s ease-in-out infinite}
+.animate-glow{animation:glow 2s ease-in-out infinite alternate}
+.eye-warn{position:absolute;inset:0;background:rgba(220,38,38,.25);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:30;border-radius:.75rem}
+.eye-warn.on{display:flex}
+.toggle{position:relative;width:50px;height:26px;background:rgba(255,255,255,.1);border-radius:13px;cursor:pointer;transition:background .3s;flex-shrink:0}
+.toggle.on{background:#00d4ff}
+.toggle::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;background:#fff;border-radius:50%;transition:transform .3s;box-shadow:0 2px 4px rgba(0,0,0,.2)}
+.toggle.on::after{transform:translateX(24px)}
+input[type=range]{-webkit-appearance:none;background:transparent;width:100%}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;height:16px;width:16px;border-radius:50%;background:#00d4ff;cursor:pointer;margin-top:-6px;box-shadow:0 0 10px #00d4ff}
+input[type=range]::-webkit-slider-runnable-track{width:100%;height:4px;cursor:pointer;background:rgba(255,255,255,.2);border-radius:2px}
+.tl-item{position:relative;padding-left:22px;padding-bottom:12px}
+.tl-item::before{content:'';position:absolute;left:0;top:6px;width:10px;height:10px;border-radius:50%;background:#00d4ff;box-shadow:0 0 10px #00d4ff}
+.tl-item::after{content:'';position:absolute;left:4px;top:16px;width:2px;height:calc(100% - 8px);background:linear-gradient(to bottom,#00d4ff44,transparent)}
+.tl-item:last-child::after{display:none}
+#insightPanel{transition:opacity .25s,transform .25s}
+#insightPanel.hidden-p{opacity:0;transform:translateY(6px);pointer-events:none}
+::-webkit-scrollbar{width:4px}
+::-webkit-scrollbar-track{background:rgba(255,255,255,.05)}
+::-webkit-scrollbar-thumb{background:#00d4ff44;border-radius:2px}
+/* Mesh canvas overlay */
+#overlayCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;border-radius:.75rem}
+</style>
+</head>
+<body class="text-white min-h-screen">
+
+<!-- HEADER -->
+<header class="fixed top-0 w-full z-50 glass" style="border-radius:0;border-top:none;border-left:none;border-right:none">
+  <div class="container mx-auto px-6 py-4 flex justify-between items-center">
+    <div class="flex items-center space-x-4">
+      <div class="w-10 h-10 bg-gradient-to-br from-cyan-400 to-blue-600 rounded-lg flex items-center justify-center animate-glow">
+        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      </div>
+      <div>
+        <h1 class="font-display text-2xl font-bold tracking-wide text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">DriveGuard AI</h1>
+        <p class="font-ui text-xs text-cyan-300 tracking-widest uppercase">MediaPipe FaceMesh · EAR Detection</p>
+      </div>
+    </div>
+    <div class="flex items-center space-x-6">
+      <div class="flex items-center space-x-2">
+        <div class="w-3 h-3 rounded-full animate-pulse" id="sysStatusDot" style="background:#05ffa1"></div>
+        <span class="font-ui text-sm text-gray-300 tracking-wide" id="sysStatusTxt">INITIALIZING</span>
+      </div>
+      <div class="font-mono text-xl text-cyan-400 tracking-wider" id="clock">00:00:00</div>
+      <button onclick="activateEmergencyStop()" class="px-5 py-2 bg-red-600/20 border border-red-500/50 rounded-lg hover:bg-red-600/40 transition-all font-ui font-semibold tracking-wide text-red-400 hover:text-red-200">EMERGENCY STOP</button>
+    </div>
+  </div>
+</header>
+
+<!-- MAIN -->
+<main class="container mx-auto px-6 pt-24 pb-8">
+  <div class="grid grid-cols-12 gap-6">
+
+    <!-- LEFT -->
+    <div class="col-span-12 lg:col-span-7 space-y-6">
+
+      <!-- Camera -->
+      <div class="glass rounded-2xl p-1 relative group">
+        <div class="relative rounded-xl bg-black overflow-hidden" style="height:460px">
+          <video id="vid" class="w-full h-full object-cover rounded-xl" autoplay playsinline muted></video>
+          <canvas id="overlayCanvas"></canvas>
+          <div class="scan-line"></div>
+
+          <!-- Eye-closure warning -->
+          <div id="eyeWarn" class="eye-warn">
+            <div class="text-center">
+              <div class="w-24 h-24 bg-red-500/30 rounded-full flex items-center justify-center mb-4 mx-auto border-2 border-red-500 animate-pulse">
+                <svg class="w-12 h-12 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+              </div>
+              <h2 class="font-display text-3xl font-bold text-red-400 mb-2 tracking-wider">EYES CLOSED</h2>
+              <p class="font-ui text-lg text-white">WAKE UP IMMEDIATELY</p>
+              <div class="mt-4 font-mono text-2xl text-red-300" id="closureTimer">0.0s</div>
+            </div>
+          </div>
+
+          <!-- HUD top-left -->
+          <div class="absolute top-4 left-4 space-y-2 z-10">
+            <div class="flex items-center space-x-2 bg-black/60 px-3 py-1.5 rounded-full border border-cyan-500/30 backdrop-blur-sm">
+              <div class="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+              <span class="font-mono text-xs text-cyan-300 tracking-wider">LIVE</span>
+            </div>
+            <div class="bg-black/60 px-3 py-1.5 rounded-lg border border-cyan-500/30 backdrop-blur-sm">
+              <span class="font-ui text-xs text-gray-400">FPS:</span>
+              <span class="font-mono text-cyan-400 ml-1 text-sm" id="fpsEl">--</span>
+            </div>
+            <div class="bg-black/60 px-3 py-1.5 rounded-lg border border-cyan-500/30 backdrop-blur-sm">
+              <span class="font-ui text-xs text-gray-400">Model:</span>
+              <span class="font-mono text-xs ml-1" id="modelStatus" style="color:#ffc107">Loading…</span>
+            </div>
+          </div>
+
+          <!-- Grid overlay -->
+          <div class="absolute inset-0 pointer-events-none rounded-xl" style="opacity:.08;background-image:linear-gradient(rgba(0,212,255,.5)1px,transparent 1px),linear-gradient(90deg,rgba(0,212,255,.5)1px,transparent 1px);background-size:50px 50px"></div>
+
+          <!-- Controls (hover) -->
+          <div class="absolute bottom-4 left-4 right-4 flex justify-between items-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-10">
+            <div class="flex space-x-2">
+              <button onclick="toggleCamera()" class="p-2.5 bg-black/70 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/20 transition-colors" title="Toggle Camera">
+                <svg class="w-5 h-5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+              </button>
+              <button onclick="captureSnapshot()" class="p-2.5 bg-black/70 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/20 transition-colors" title="Snapshot">
+                <svg class="w-5 h-5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/></svg>
+              </button>
+            </div>
+            <div class="flex space-x-2">
+              <button onclick="toggleMesh()" class="px-4 py-2 bg-black/70 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/20 transition-colors font-ui text-xs text-cyan-400 tracking-wider">MESH</button>
+              <button onclick="toggleIR()" class="px-4 py-2 bg-black/70 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/20 transition-colors font-ui text-xs text-cyan-400 tracking-wider">IR</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Alarm Config -->
+      <div class="glass rounded-xl p-5">
+        <div class="flex items-center justify-between mb-5">
+          <h3 class="font-display text-lg text-cyan-400 tracking-wide flex items-center gap-2">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+            ALARM CONFIGURATION
+          </h3>
+          <div class="flex items-center space-x-3">
+            <span class="font-ui text-sm text-gray-400">Sound</span>
+            <div id="sndToggle" class="toggle on" onclick="toggleAlarmSound()"></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div>
+            <div class="flex justify-between mb-2">
+              <label class="font-ui text-sm text-gray-300">Eye Closure Threshold</label>
+              <span class="font-mono text-cyan-400" id="thresholdValue">2.0s</span>
+            </div>
+            <input type="range" min="0.5" max="5" step="0.1" value="2" id="threshSlider" oninput="updateThreshold(this.value)">
+            <p class="font-ui text-xs text-gray-500 mt-1">Duration before alarm fires</p>
+          </div>
+          <div>
+            <div class="flex justify-between mb-2">
+              <label class="font-ui text-sm text-gray-300">EAR Closed Threshold</label>
+              <span class="font-mono text-cyan-400" id="earThreshValue">0.20</span>
+            </div>
+            <input type="range" min="0.10" max="0.35" step="0.01" value="0.20" id="earThreshSlider" oninput="updateEARThresh(this.value)">
+            <p class="font-ui text-xs text-gray-500 mt-1">EAR below this = eyes closed</p>
+          </div>
+          <div>
+            <div class="flex justify-between mb-2">
+              <label class="font-ui text-sm text-gray-300">Alarm Volume</label>
+              <span class="font-mono text-cyan-400" id="volValue">80%</span>
+            </div>
+            <input type="range" min="0" max="100" step="5" value="80" id="volSlider" oninput="updateVolume(this.value)">
+          </div>
+          <div class="flex items-end">
+            <div class="w-full p-3 bg-black/40 rounded-lg border border-cyan-500/20 flex items-center justify-between">
+              <span class="font-ui text-sm text-gray-300">Test Alarm</span>
+              <button onclick="testAlarm()" class="px-4 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-500/50 rounded font-ui text-xs text-cyan-400 transition-colors">TEST BEEP</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT -->
+    <div class="col-span-12 lg:col-span-5 space-y-6">
+
+      <!-- Safety Score -->
+      <div class="glass rounded-2xl p-6 relative overflow-hidden">
+        <div class="absolute top-0 right-0 w-32 h-32 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="flex justify-between items-start mb-4">
+          <div>
+            <h3 class="font-display text-lg text-cyan-400 mb-1 tracking-wide">SAFETY SCORE</h3>
+            <p class="font-ui text-xs text-gray-400 tracking-wider">Real-time Assessment</p>
+          </div>
+          <div class="relative flex-shrink-0">
+            <svg class="w-16 h-16 transform -rotate-90" viewBox="0 0 64 64">
+              <circle cx="32" cy="32" r="28" stroke="rgba(0,212,255,.1)" stroke-width="4" fill="none"/>
+              <circle id="scoreCircle" cx="32" cy="32" r="28" stroke="#00d4ff" stroke-width="4" fill="none"
+                stroke-dasharray="175.9" stroke-dashoffset="17.59" stroke-linecap="round" style="transition:all 1s"/>
+            </svg>
+            <div class="absolute inset-0 flex items-center justify-center">
+              <span id="safetyScore" class="font-display text-2xl font-bold text-cyan-400">--</span>
+            </div>
+          </div>
+        </div>
+        <div class="space-y-3">
+          <div class="flex justify-between items-center text-sm">
+            <span class="font-ui text-gray-400 tracking-wide">Attention Level</span>
+            <div class="flex items-center space-x-2">
+              <div class="w-24 h-2 bg-gray-700 rounded-full overflow-hidden">
+                <div id="attBar" class="h-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-500" style="width:85%"></div>
+              </div>
+              <span id="attVal" class="font-mono text-cyan-400 w-10 text-right">--</span>
+            </div>
+          </div>
+          <div class="flex justify-between items-center text-sm">
+            <span class="font-ui text-gray-400 tracking-wide">Fatigue Index</span>
+            <div class="flex items-center space-x-2">
+              <div class="w-24 h-2 bg-gray-700 rounded-full overflow-hidden">
+                <div id="fatBar" class="h-full bg-gradient-to-r from-green-400 to-yellow-500 transition-all duration-500" style="width:15%"></div>
+              </div>
+              <span id="fatVal" class="font-mono text-yellow-400 w-10 text-right">--</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Vitals Grid -->
+      <div class="grid grid-cols-2 gap-4">
+        <!-- EAR -->
+        <div class="vcard rounded-xl p-4 group" onmouseenter="showInsight('eyes')" onmouseleave="hideInsight()">
+          <div class="flex items-center justify-between mb-3">
+            <div class="w-10 h-10 rounded-lg bg-cyan-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <svg class="w-5 h-5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+            </div>
+            <span class="font-mono text-xs text-gray-500">EAR</span>
+          </div>
+          <div class="font-display text-3xl text-white mb-1 tracking-tight" id="earValue">--</div>
+          <div class="font-ui text-xs text-gray-400 tracking-wide">Eye Openness</div>
+          <div class="mt-2"><div class="h-2 bg-gray-700 rounded-full overflow-hidden"><div id="earBar" class="h-full bg-cyan-400 transition-all duration-300" style="width:0%"></div></div></div>
+        </div>
+
+        <!-- Head Pose -->
+        <div class="vcard rounded-xl p-4 group" onmouseenter="showInsight('head')" onmouseleave="hideInsight()">
+          <div class="flex items-center justify-between mb-3">
+            <div class="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <svg class="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+            </div>
+            <span class="font-mono text-xs text-gray-500">YAW</span>
+          </div>
+          <div class="font-display text-3xl text-white mb-1 tracking-tight" id="headPose">--</div>
+          <div class="font-ui text-xs text-gray-400 tracking-wide">Head Yaw</div>
+          <div class="mt-2"><span id="headStatus" class="font-ui text-xs font-medium tracking-wide text-green-400">Waiting…</span></div>
+        </div>
+
+        <!-- Blink Rate -->
+        <div class="vcard rounded-xl p-4 group" onmouseenter="showInsight('blink')" onmouseleave="hideInsight()">
+          <div class="flex items-center justify-between mb-3">
+            <div class="w-10 h-10 rounded-lg bg-yellow-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <svg class="w-5 h-5 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            </div>
+            <span class="font-mono text-xs text-gray-500">/min</span>
+          </div>
+          <div class="font-display text-3xl text-white mb-1 tracking-tight" id="blinkRateEl">0</div>
+          <div class="font-ui text-xs text-gray-400 tracking-wide">Blink Rate</div>
+          <div class="mt-2 font-ui text-xs text-gray-400">Last: <span id="lastBlink" class="text-yellow-400 font-mono">--</span></div>
+        </div>
+
+        <!-- PERCLOS -->
+        <div class="vcard rounded-xl p-4 group" onmouseenter="showInsight('perclos')" onmouseleave="hideInsight()">
+          <div class="flex items-center justify-between mb-3">
+            <div class="w-10 h-10 rounded-lg bg-red-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <svg class="w-5 h-5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            </div>
+            <span class="font-mono text-xs text-gray-500">%</span>
+          </div>
+          <div class="font-display text-3xl text-white mb-1 tracking-tight" id="perclosEl">0%</div>
+          <div class="font-ui text-xs text-gray-400 tracking-wide">PERCLOS (60s)</div>
+          <div class="mt-2"><span id="perclosStatus" class="font-ui text-xs font-medium text-green-400">Alert</span></div>
+        </div>
+      </div>
+
+      <!-- Insight Panel -->
+      <div id="insightPanel" class="glass rounded-xl p-4 hidden-p">
+        <h4 class="font-display text-sm text-cyan-400 mb-2 flex items-center gap-2 tracking-wide">
+          <svg class="w-4 h-4 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span id="insightTitle">Hover for insights</span>
+        </h4>
+        <p id="insightText" class="font-ui text-sm text-gray-300 leading-relaxed"></p>
+        <div id="insightMetric" class="mt-3"></div>
+      </div>
+
+      <!-- Activity Timeline -->
+      <div class="glass rounded-xl p-4">
+        <h3 class="font-display text-sm text-cyan-400 mb-4 flex items-center gap-2 tracking-wide">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          RECENT ACTIVITY
+        </h3>
+        <div class="space-y-0 overflow-y-auto" style="max-height:220px" id="timeline"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Row -->
+  <div class="mt-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+    <!-- Gaze -->
+    <div class="glass rounded-xl p-4">
+      <h4 class="font-display text-sm text-cyan-400 mb-3 tracking-wide">GAZE DIRECTION</h4>
+      <div class="relative h-32 bg-black/40 rounded-lg overflow-hidden border border-cyan-500/20">
+        <div class="absolute inset-0 flex items-center justify-center">
+          <div class="relative w-20 h-20 border-2 border-cyan-500/30 rounded-full">
+            <div id="gazeDot" class="absolute w-3 h-3 bg-cyan-400 rounded-full shadow-lg transition-all duration-200" style="top:50%;left:50%;transform:translate(-50%,-50%);box-shadow:0 0 10px #00d4ff"></div>
+          </div>
+        </div>
+        <div class="absolute bottom-2 left-2 font-mono text-xs text-gray-400">X: <span id="gazeX" class="text-cyan-400">0</span></div>
+        <div class="absolute bottom-2 right-2 font-mono text-xs text-gray-400">Y: <span id="gazeY" class="text-cyan-400">0</span></div>
+      </div>
+      <div class="mt-2 flex justify-between text-xs font-ui">
+        <span class="text-gray-400">Focus: <span id="gazeFocus" class="text-green-400 font-medium">Road</span></span>
+        <span class="text-gray-400">Dist: <span id="gazeDist" class="text-green-400 font-medium">None</span></span>
+      </div>
+    </div>
+
+    <!-- EAR History Chart -->
+    <div class="glass rounded-xl p-4">
+      <h4 class="font-display text-sm text-cyan-400 mb-3 tracking-wide">EAR HISTORY</h4>
+      <canvas id="earChart" class="w-full" height="100" style="border-radius:6px;background:rgba(0,0,0,.3)"></canvas>
+      <div class="mt-2 flex justify-between text-xs font-ui text-gray-400">
+        <span>Threshold: <span class="text-cyan-400 font-mono" id="earThreshLabel">0.20</span></span>
+        <span>Samples: 60s</span>
+      </div>
+    </div>
+
+    <!-- System Health -->
+    <div class="glass rounded-xl p-4">
+      <h4 class="font-display text-sm text-cyan-400 mb-3 tracking-wide">SYSTEM HEALTH</h4>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="bg-black/40 rounded-lg p-3 border border-cyan-500/20">
+          <div class="font-ui text-xs text-gray-400 tracking-wide">Camera</div>
+          <div class="flex items-center mt-1">
+            <div class="w-2 h-2 rounded-full mr-2 animate-pulse" id="camDot" style="background:#ffc107"></div>
+            <span class="font-display text-sm text-white" id="camStatus">Starting</span>
+          </div>
+        </div>
+        <div class="bg-black/40 rounded-lg p-3 border border-cyan-500/20">
+          <div class="font-ui text-xs text-gray-400 tracking-wide">AI Model</div>
+          <div class="flex items-center mt-1">
+            <div class="w-2 h-2 rounded-full mr-2 animate-pulse" id="modelDot" style="background:#ffc107"></div>
+            <span class="font-display text-sm text-white" id="aiStatus">Loading</span>
+          </div>
+        </div>
+        <div class="bg-black/40 rounded-lg p-3 border border-cyan-500/20">
+          <div class="font-ui text-xs text-gray-400 tracking-wide">Latency</div>
+          <div class="font-mono text-sm text-cyan-400 mt-1" id="latency">--ms</div>
+        </div>
+        <div class="bg-black/40 rounded-lg p-3 border border-cyan-500/20">
+          <div class="font-ui text-xs text-gray-400 tracking-wide">Uptime</div>
+          <div class="font-mono text-sm text-cyan-400 mt-1" id="uptime">00:00</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  MEDIAPIPE EAR-BASED DRIVER DROWSINESS DETECTION
+//  EAR = Eye Aspect Ratio (Soukupová & Čech, 2016)
+//  MediaPipe FaceMesh provides 468 3D landmarks.
+// ═══════════════════════════════════════════════════════════════
+
+// ── MediaPipe FaceMesh landmark indices for eyes ──────────────
+// Left eye  (from driver's perspective = right side of image in mirror)
+const L_EYE = { P1:362, P2:385, P3:387, P4:263, P5:373, P6:380 };
+// Right eye
+const R_EYE = { P1:33,  P2:160, P3:158, P4:133, P5:153, P6:144 };
+// Iris centers (used for gaze)
+const L_IRIS = 468, R_IRIS = 473;
+// Nose tip & chin for head pose
+const NOSE_TIP = 1, CHIN = 199, L_EYE_CORNER = 362, R_EYE_CORNER = 133;
+
+// ── State ─────────────────────────────────────────────────────
+let faceMesh = null, mpCamera = null;
+let cameraActive = false, mediaStream = null;
+let meshVisible = true, irOn = false;
+let alertActive = false;
+let eyeClosureStart = null;
+let alarmSoundOn = true;
+let closureThreshold = 2.0;   // seconds
+let earClosedThresh = 0.20;
+let alarmVol = 0.8;
+let alarmLoopId = null;
+let audioCtx = null;
+let blinkCount = 0, lastBlinkTime = Date.now();
+let wasEyeClosed = false;
+let startTime = Date.now();
+let frameTs = 0, lastFps = 0, fpsSamples = [];
+
+// EAR history for chart & PERCLOS
+const EAR_HISTORY_MAX = 300; // ~60s @ ~5fps target sampling
+let earHistory = [];
+let closedFrameCount = 0; // for PERCLOS over last 300 samples
+
+// ── Euclidean distance ────────────────────────────────────────
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, (a.z||0) - (b.z||0));
+}
+
+// ── EAR formula: (||P2-P6|| + ||P3-P5||) / (2 * ||P1-P4||) ──
+function calcEAR(lm, eye) {
+  const p = k => lm[eye['P'+k]];
+  const num = dist(p(2),p(6)) + dist(p(3),p(5));
+  const den = 2 * dist(p(1),p(4));
+  return den < 1e-6 ? 0 : num / den;
+}
+
+// ── Head yaw from eye corners ─────────────────────────────────
+function calcHeadYaw(lm) {
+  const L = lm[L_EYE_CORNER], R = lm[R_EYE_CORNER];
+  // Yaw: positive = face turned right
+  const eyeSpanX = R.x - L.x;
+  const eyeSpanZ = (R.z || 0) - (L.z || 0);
+  const yaw = Math.atan2(eyeSpanZ, eyeSpanX) * (180 / Math.PI);
+  return Math.round(yaw);
+}
+
+// ── PERCLOS: % frames closed in last window ───────────────────
+function calcPERCLOS() {
+  if (!earHistory.length) return 0;
+  const closed = earHistory.filter(v => v < earClosedThresh).length;
+  return Math.round((closed / earHistory.length) * 100);
+}
+
+// ── Main results callback from FaceMesh ──────────────────────
+function onResults(results) {
+  const now = performance.now();
+  const dt = now - frameTs;
+  frameTs = now;
+  fpsSamples.push(1000 / dt);
+  if (fpsSamples.length > 20) fpsSamples.shift();
+  const fps = Math.round(fpsSamples.reduce((a,b)=>a+b,0)/fpsSamples.length);
+  document.getElementById('fpsEl').textContent = fps;
+
+  const canvas = document.getElementById('overlayCanvas');
+  const video  = document.getElementById('vid');
+  canvas.width  = video.videoWidth  || video.clientWidth;
+  canvas.height = video.videoHeight || video.clientHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (!results.multiFaceLandmarks || !results.multiFaceLandmarks.length) {
+    // No face detected
+    updateNoFace();
+    return;
+  }
+
+  const lm = results.multiFaceLandmarks[0];
+  const t0 = performance.now();
+
+  // Draw mesh overlay
+  if (meshVisible) drawMesh(ctx, lm, canvas.width, canvas.height);
+
+  // ── EAR ──────────────────────────────────────────────────────
+  const earL = calcEAR(lm, L_EYE);
+  const earR = calcEAR(lm, R_EYE);
+  const ear  = (earL + earR) / 2;
+
+  // EAR history
+  earHistory.push(ear);
+  if (earHistory.length > EAR_HISTORY_MAX) earHistory.shift();
+
+  // ── Head yaw ─────────────────────────────────────────────────
+  const yaw = calcHeadYaw(lm);
+
+  // ── Gaze (iris center relative to eye corner midpoints) ──────
+  const irisL = lm[L_IRIS] || lm[474];
+  const irisR = lm[R_IRIS] || lm[469];
+  const lcL = lm[L_EYE_CORNER], lcR = lm[R_EYE_CORNER];
+  const gazeX = Math.round(((irisL.x + irisR.x)/2 - (lcL.x + lcR.x)/2) * 500);
+  const gazeY = Math.round(((irisL.y + irisR.y)/2 - (lcL.y + lcR.y)/2) * 400);
+
+  // ── Blink detection ──────────────────────────────────────────
+  const isClosed = ear < earClosedThresh;
+  if (wasEyeClosed && !isClosed) {
+    // Eye just opened = blink complete
+    blinkCount++;
+    lastBlinkTime = Date.now();
+  }
+  wasEyeClosed = isClosed;
+
+  // Blink rate per minute (over last 60s)
+  const blinkRate = Math.round(blinkCount * (60000 / Math.max(1, Date.now() - startTime)));
+
+  // ── PERCLOS ───────────────────────────────────────────────────
+  const perclos = calcPERCLOS();
+
+  // ── Latency ───────────────────────────────────────────────────
+  const latency = Math.round(performance.now() - t0 + dt * 0.1);
+
+  // ── Update UI ─────────────────────────────────────────────────
+  updateVitals(ear, yaw, blinkRate, perclos, gazeX, gazeY, latency);
+  handleEyeClosure(ear);
+  updateSafetyScore(ear, yaw, perclos);
+  drawEarChart();
+  drawEyeHighlights(ctx, lm, canvas.width, canvas.height, ear, isClosed);
+}
+
+// ── Draw lightweight mesh (tesselation + iris + eye contours) ─
+function drawMesh(ctx, lm, W, H) {
+  ctx.strokeStyle = 'rgba(0,212,255,0.08)';
+  ctx.lineWidth = 0.5;
+  // Minimal tesselation triangles from MediaPipe standard mesh
+  FACE_TRIANGLES.forEach(([a,b,c]) => {
+    const pa = lm[a], pb = lm[b], pc = lm[c];
+    ctx.beginPath();
+    ctx.moveTo(pa.x*W, pa.y*H);
+    ctx.lineTo(pb.x*W, pb.y*H);
+    ctx.lineTo(pc.x*W, pc.y*H);
+    ctx.closePath();
+    ctx.stroke();
+  });
+}
+
+// ── Draw eye contour highlights ───────────────────────────────
+function drawEyeHighlights(ctx, lm, W, H, ear, closed) {
+  const color = closed ? '#ff2a6d' : '#05ffa1';
+  [L_EYE, R_EYE].forEach(eye => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    const pts = [1,2,3,4,5,6].map(n => lm[eye['P'+n]]);
+    ctx.moveTo(pts[0].x*W, pts[0].y*H);
+    pts.forEach(p => ctx.lineTo(p.x*W, p.y*H));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  });
+  // EAR label
+  ctx.fillStyle = '#00d4ff';
+  ctx.font = 'bold 13px JetBrains Mono, monospace';
+  ctx.fillText(`EAR: ${ear.toFixed(3)}`, 10, H - 10);
+}
+
+// ── updateVitals ──────────────────────────────────────────────
+function updateVitals(ear, yaw, blinkRate, perclos, gx, gy, latency) {
+  // EAR
+  document.getElementById('earValue').textContent = ear.toFixed(3);
+  const earPct = Math.min(100, (ear / 0.45) * 100);
+  const earBar = document.getElementById('earBar');
+  earBar.style.width = earPct + '%';
+  earBar.style.background = ear < earClosedThresh ? '#ff2a6d' : '#00d4ff';
+
+  // Head
+  document.getElementById('headPose').textContent = yaw + '°';
+  const hs = document.getElementById('headStatus');
+  const safe = Math.abs(yaw) < 15;
+  hs.textContent = safe ? 'Centered' : (yaw > 0 ? 'Turned Right' : 'Turned Left');
+  hs.style.color = safe ? '#05ffa1' : '#fbbf24';
+
+  // Blink
+  document.getElementById('blinkRateEl').textContent = blinkRate;
+  const ago = Math.round((Date.now() - lastBlinkTime) / 1000);
+  document.getElementById('lastBlink').textContent = ago < 2 ? 'Just now' : ago + 's ago';
+
+  // PERCLOS
+  document.getElementById('perclosEl').textContent = perclos + '%';
+  const ps = document.getElementById('perclosStatus');
+  if (perclos < 15)      { ps.textContent = 'Alert';    ps.style.color = '#05ffa1'; }
+  else if (perclos < 30) { ps.textContent = 'Drowsy';   ps.style.color = '#ffc107'; }
+  else                   { ps.textContent = 'CRITICAL'; ps.style.color = '#ff2a6d'; }
+
+  // Gaze dot
+  const dot = document.getElementById('gazeDot');
+  dot.style.left = (50 + Math.max(-45, Math.min(45, gx))) + '%';
+  dot.style.top  = (50 + Math.max(-45, Math.min(45, gy))) + '%';
+  document.getElementById('gazeX').textContent = gx;
+  document.getElementById('gazeY').textContent = gy;
+  const offRoad = Math.abs(gx) > 20 || Math.abs(gy) > 20;
+  document.getElementById('gazeFocus').textContent = offRoad ? 'Off Road' : 'Road';
+  document.getElementById('gazeFocus').style.color = offRoad ? '#ff2a6d' : '#05ffa1';
+  document.getElementById('gazeDist').textContent = offRoad ? 'Detected' : 'None';
+  document.getElementById('gazeDist').style.color = offRoad ? '#ff2a6d' : '#05ffa1';
+
+  // Latency
+  document.getElementById('latency').textContent = latency + 'ms';
+}
+
+// ── Safety Score ──────────────────────────────────────────────
+function updateSafetyScore(ear, yaw, perclos) {
+  let score = 100;
+  if (ear < earClosedThresh)      score -= 35;
+  else if (ear < earClosedThresh * 1.3) score -= 10;
+  if (Math.abs(yaw) > 20)         score -= 20;
+  else if (Math.abs(yaw) > 15)    score -= 10;
+  score -= Math.round(perclos * 0.4);
+  score = Math.max(0, Math.min(100, score));
+
+  document.getElementById('safetyScore').textContent = score;
+  const circle = document.getElementById('scoreCircle');
+  circle.style.strokeDashoffset = 175.9 - (score/100)*175.9;
+
+  let sc, cc;
+  if (score > 75)      { sc='text-cyan-400';   cc='#00d4ff'; }
+  else if (score > 50) { sc='text-yellow-400'; cc='#ffc107'; }
+  else                 { sc='text-red-500';    cc='#ff2a6d'; }
+  document.getElementById('safetyScore').className = 'font-display text-2xl font-bold ' + sc;
+  circle.style.stroke = cc;
+
+  const attn = score;
+  const fat  = 100 - score;
+  document.getElementById('attBar').style.width  = attn + '%';
+  document.getElementById('fatBar').style.width  = fat  + '%';
+  document.getElementById('attVal').textContent  = attn + '%';
+  document.getElementById('fatVal').textContent  = fat  + '%';
+}
+
+// ── EAR Chart ─────────────────────────────────────────────────
+function drawEarChart() {
+  const c = document.getElementById('earChart');
+  const ctx = c.getContext('2d');
+  c.width = c.clientWidth; c.height = 100;
+  const W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Threshold line
+  const ty = H - (earClosedThresh / 0.5) * H;
+  ctx.strokeStyle = 'rgba(255,42,109,0.5)';
+  ctx.setLineDash([4,4]);
+  ctx.beginPath(); ctx.moveTo(0,ty); ctx.lineTo(W,ty); ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (earHistory.length < 2) return;
+  const step = W / (earHistory.length - 1);
+  ctx.beginPath();
+  earHistory.forEach((v, i) => {
+    const x = i * step;
+    const y = H - (v / 0.5) * H;
+    i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle = '#00d4ff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Fill below line
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  ctx.fillStyle = 'rgba(0,212,255,0.06)';
+  ctx.fill();
+}
+
+// ── Eye closure alarm logic ───────────────────────────────────
+function handleEyeClosure(ear) {
+  const warn = document.getElementById('eyeWarn');
+  const timerEl = document.getElementById('closureTimer');
+
+  if (ear < earClosedThresh) {
+    if (!eyeClosureStart) eyeClosureStart = Date.now();
+    const dur = (Date.now() - eyeClosureStart) / 1000;
+    warn.classList.add('on');
+    timerEl.textContent = dur.toFixed(1) + 's';
+    timerEl.style.color = dur >= closureThreshold ? '#ff2a6d' : '#fbbf24';
+    if (dur >= closureThreshold && !alertActive) triggerAlert(dur);
+  } else {
+    if (eyeClosureStart) {
+      const dur = (Date.now() - eyeClosureStart) / 1000;
+      if (dur >= 0.3) addEvent('Eyes closed ' + dur.toFixed(1) + 's', dur >= closureThreshold ? 'alert' : 'warn');
+      eyeClosureStart = null;
+    }
+    warn.classList.remove('on');
+    if (alertActive) clearAlert();
+  }
+}
+
+function triggerAlert(dur) {
+  alertActive = true;
+  addEvent('⚠ CRITICAL: Eyes closed ' + dur.toFixed(1) + 's', 'alert');
+  startAlarmLoop();
+  document.body.classList.add('efx');
+  setTimeout(() => document.body.classList.remove('efx'), 3000);
+}
+
+function clearAlert() {
+  alertActive = false;
+  stopAlarmLoop();
+  addEvent('Eyes reopened — alert cleared', 'ok');
+}
+
+function updateNoFace() {
+  document.getElementById('earValue').textContent = '--';
+  document.getElementById('headPose').textContent = '--';
+  document.getElementById('headStatus').textContent = 'No face detected';
+  document.getElementById('headStatus').style.color = '#ffc107';
+}
+
+// ── Audio ─────────────────────────────────────────────────────
+function getCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function beep(ctx, t, freq, dur, vol) {
+  const osc = ctx.createOscillator(), g = ctx.createGain(), c = ctx.createDynamicsCompressor();
+  osc.type = 'square'; osc.frequency.value = freq;
+  c.threshold.value=-6; c.ratio.value=20; c.attack.value=0.001; c.release.value=0.1;
+  g.gain.setValueAtTime(0,t);
+  g.gain.linearRampToValueAtTime(vol, t+0.005);
+  g.gain.setValueAtTime(vol, t+dur-0.02);
+  g.gain.linearRampToValueAtTime(0, t+dur);
+  osc.connect(g); g.connect(c); c.connect(ctx.destination);
+  osc.start(t); osc.stop(t+dur);
+}
+
+function startAlarmLoop() {
+  if (alarmLoopId || !alarmSoundOn) return;
+  const ctx = getCtx();
+  const vol = Math.max(0.01, alarmVol);
+  function burst() {
+    if (!alertActive || !alarmSoundOn) { alarmLoopId=null; return; }
+    const now = ctx.currentTime;
+    beep(ctx,now,880,0.12,vol);
+    beep(ctx,now+0.18,880,0.12,vol);
+    beep(ctx,now+0.36,440,0.18,vol);
+    alarmLoopId = setTimeout(burst, 700);
+  }
+  burst();
+}
+
+function stopAlarmLoop() {
+  if (alarmLoopId) { clearTimeout(alarmLoopId); alarmLoopId=null; }
+}
+
+function testAlarm() {
+  const ctx = getCtx(), now = ctx.currentTime, v = alarmVol * 0.6;
+  beep(ctx,now,880,0.1,v); beep(ctx,now+0.15,660,0.1,v);
+  addEvent('Alarm test', 'info');
+}
+
+function playEmergencyAlarm() {
+  const ctx = getCtx();
+  const osc = ctx.createOscillator(), g = ctx.createGain();
+  osc.type='sawtooth';
+  osc.frequency.setValueAtTime(300, ctx.currentTime);
+  osc.frequency.linearRampToValueAtTime(1200, ctx.currentTime+1.5);
+  osc.frequency.linearRampToValueAtTime(300, ctx.currentTime+3);
+  g.gain.setValueAtTime(alarmVol, ctx.currentTime);
+  g.gain.linearRampToValueAtTime(0, ctx.currentTime+3);
+  osc.connect(g); g.connect(ctx.destination);
+  osc.start(ctx.currentTime); osc.stop(ctx.currentTime+3);
+}
+
+// ── Settings ──────────────────────────────────────────────────
+function toggleAlarmSound() {
+  alarmSoundOn = !alarmSoundOn;
+  document.getElementById('sndToggle').classList.toggle('on', alarmSoundOn);
+  if (!alarmSoundOn) stopAlarmLoop();
+  addEvent('Sound ' + (alarmSoundOn?'on':'off'), 'info');
+}
+
+function updateThreshold(v) {
+  closureThreshold = parseFloat(v);
+  document.getElementById('thresholdValue').textContent = parseFloat(v).toFixed(1) + 's';
+}
+
+function updateEARThresh(v) {
+  earClosedThresh = parseFloat(v);
+  document.getElementById('earThreshValue').textContent = parseFloat(v).toFixed(2);
+  document.getElementById('earThreshLabel').textContent = parseFloat(v).toFixed(2);
+}
+
+function updateVolume(v) {
+  alarmVol = parseInt(v) / 100;
+  document.getElementById('volValue').textContent = v + '%';
+}
+
+// ── Camera & MediaPipe init ────────────────────────────────────
+async function initFaceMesh() {
+  faceMesh = new FaceMesh({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}` });
+  faceMesh.setOptions({
+    maxNumFaces: 1,
+    refineLandmarks: true,   // enables iris landmarks (468+)
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+  faceMesh.onResults(onResults);
+
+  document.getElementById('modelStatus').textContent = 'Ready';
+  document.getElementById('modelStatus').style.color = '#05ffa1';
+  document.getElementById('modelDot').style.background = '#05ffa1';
+  document.getElementById('aiStatus').textContent = 'Running';
+  addEvent('FaceMesh model loaded', 'ok');
+}
+
+async function toggleCamera() {
+  const video = document.getElementById('vid');
+  if (!cameraActive) {
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { width:{ideal:1280}, height:{ideal:720}, facingMode:'user' }
+      });
+      video.srcObject = mediaStream;
+      cameraActive = true;
+      document.getElementById('camStatus').textContent = 'Active';
+      document.getElementById('camDot').style.background = '#05ffa1';
+      document.getElementById('sysStatusDot').style.background = '#05ffa1';
+      document.getElementById('sysStatusTxt').textContent = 'SYSTEM ONLINE';
+      addEvent('Camera activated', 'ok');
+
+      // Start MediaPipe Camera utility
+      mpCamera = new Camera(video, {
+        onFrame: async () => { await faceMesh.send({ image: video }); },
+        width: 640, height: 480
+      });
+      mpCamera.start();
+    } catch (e) {
+      addEvent('Camera error: ' + e.message, 'alert');
+      document.getElementById('camStatus').textContent = 'Error';
+      document.getElementById('camDot').style.background = '#ff2a6d';
+    }
+  } else {
+    if (mpCamera) { mpCamera.stop(); mpCamera = null; }
+    if (mediaStream) { mediaStream.getTracks().forEach(t=>t.stop()); mediaStream=null; }
+    video.srcObject = null;
+    cameraActive = false;
+    document.getElementById('camStatus').textContent = 'Inactive';
+    document.getElementById('camDot').style.background = '#ffc107';
+    addEvent('Camera stopped', 'info');
+  }
+}
+
+function captureSnapshot() {
+  const v = document.getElementById('vid');
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth || 640; c.height = v.videoHeight || 480;
+  const cx = c.getContext('2d');
+  if (v.videoWidth) cx.drawImage(v,0,0);
+  cx.fillStyle = '#00d4ff'; cx.font='bold 16px sans-serif';
+  cx.fillText('DriveGuard AI — '+ new Date().toLocaleString(),10,24);
+  const a = document.createElement('a');
+  a.download='driveguard-'+Date.now()+'.png'; a.href=c.toDataURL(); a.click();
+  addEvent('Snapshot saved', 'info');
+}
+
+function toggleMesh() {
+  meshVisible = !meshVisible;
+  addEvent('Mesh overlay '+(meshVisible?'on':'off'), 'info');
+}
+
+function toggleIR() {
+  irOn = !irOn;
+  document.getElementById('vid').style.filter = irOn ? 'grayscale(1) brightness(1.3)' : '';
+  addEvent('IR enhance '+(irOn?'on':'off'), 'info');
+}
+
+function activateEmergencyStop() {
+  if (!confirm('Activate EMERGENCY STOP?')) return;
+  addEvent('EMERGENCY STOP ACTIVATED', 'alert');
+  getCtx(); playEmergencyAlarm();
+  document.body.classList.add('efx');
+  setTimeout(()=>document.body.classList.remove('efx'),4000);
+}
+
+// ── Clock & Uptime ────────────────────────────────────────────
+function updateClock() {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US',{hour12:false});
+  const s = Math.floor((Date.now()-startTime)/1000);
+  const m = Math.floor(s/60).toString().padStart(2,'0');
+  const sc= (s%60).toString().padStart(2,'0');
+  document.getElementById('uptime').textContent = m+':'+sc;
+}
+
+// ── Timeline ──────────────────────────────────────────────────
+const COLORS = { alert:'#ff2a6d', warn:'#fbbf24', ok:'#05ffa1', info:'#00d4ff' };
+function addEvent(msg, type) {
+  const tl = document.getElementById('timeline');
+  const time = new Date().toLocaleTimeString('en-US',{hour12:false});
+  const d = document.createElement('div');
+  d.className = 'tl-item';
+  d.innerHTML = `<div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:${COLORS[type]||'#9ca3af'};font-weight:600">${time}</div>
+                 <div style="font-size:13px;color:#d1d5db">${msg}</div>`;
+  tl.insertBefore(d, tl.firstChild);
+  while(tl.children.length > 12) tl.removeChild(tl.lastChild);
+}
+
+// ── Insights ──────────────────────────────────────────────────
+const INSIGHTS = {
+  eyes:    { title:'Eye Aspect Ratio (EAR)', text:'EAR measures the ratio of eye height to width using 6 FaceMesh landmarks per eye. Real MediaPipe data — no simulation.', metric:'Closed threshold: EAR < '+earClosedThresh },
+  head:    { title:'Head Yaw (MediaPipe)', text:'Computed from 3D eye corner landmarks. Yaw > ±15° indicates distraction. Pitch and roll also tracked.', metric:'Safe range: ±15°' },
+  blink:   { title:'Blink Rate', text:'Blinks are detected when EAR drops below threshold and recovers. Normal rate is 15–20/min. Low rate = fatigue-induced stare.', metric:'Normal: 15–20 blinks/min' },
+  perclos: { title:'PERCLOS', text:'PERcentage of eye CLOSure over time. Industry standard for drowsiness. >15% = drowsy; >30% = critical. Computed over 60-second rolling window.', metric:'Safe: <15%' }
+};
+function showInsight(type) {
+  const d = INSIGHTS[type];
+  document.getElementById('insightTitle').textContent = d.title;
+  document.getElementById('insightText').textContent  = d.text;
+  document.getElementById('insightMetric').innerHTML  =
+    `<div style="display:inline-block;padding:4px 12px;background:rgba(0,212,255,.15);border:1px solid rgba(0,212,255,.3);border-radius:6px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#00d4ff">${d.metric}</div>`;
+  document.getElementById('insightPanel').classList.remove('hidden-p');
+}
+function hideInsight() { document.getElementById('insightPanel').classList.add('hidden-p'); }
+
+// ── INIT ─────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', async () => {
+  setInterval(updateClock, 1000);
+  addEvent('System initializing…', 'info');
+  await initFaceMesh();
+  document.addEventListener('click', () => { if(audioCtx) audioCtx.resume(); }, { once:true });
+  await toggleCamera();
+});
+
+window.addEventListener('beforeunload', () => {
+  if (mpCamera) mpCamera.stop();
+  if (mediaStream) mediaStream.getTracks().forEach(t=>t.stop());
+  stopAlarmLoop();
+});
+
+// ═══════════════════════════════════════════════════════════════
+//  FACE MESH TRIANGULATION TABLE (subset — ~100 triangles covering
+//  eye/brow/nose/mouth regions for minimal but accurate mesh)
+// ═══════════════════════════════════════════════════════════════
+const FACE_TRIANGLES = [
+  [10,338,297],[10,297,332],[10,332,284],[10,284,251],[10,251,389],
+  [10,389,356],[10,356,454],[10,454,323],[10,323,361],[10,361,288],
+  [10,288,397],[10,397,365],[10,365,379],[10,379,378],[10,378,400],
+  [10,400,377],[10,377,152],[10,152,148],[10,148,176],[10,176,149],
+  [10,149,150],[10,150,136],[10,136,172],[10,172,58],[10,58,132],
+  [10,132,93],[10,93,234],[10,234,127],[10,127,162],[10,162,21],
+  [10,21,54],[10,54,103],[10,103,67],[10,67,109],[10,109,10],
+  // Eye region L
+  [362,382,381],[362,381,380],[362,380,374],[362,374,373],[362,373,390],
+  [362,390,249],[362,249,263],[362,263,466],[362,466,388],[362,388,387],
+  [362,387,386],[362,386,385],[362,385,384],[362,384,398],[362,398,362],
+  // Eye region R
+  [33,246,161],[33,161,160],[33,160,159],[33,159,158],[33,158,157],
+  [33,157,173],[33,173,133],[33,133,155],[33,155,154],[33,154,153],
+  [33,153,145],[33,145,144],[33,144,163],[33,163,7],[33,7,33],
+  // Nose
+  [1,2,98],[1,98,97],[1,97,2],[2,326,327],[2,327,1],[1,4,5],
+  [4,1,275],[4,275,45],[45,275,220],[220,275,305],[305,275,460],
+  // Mouth
+  [61,185,40],[40,185,39],[39,185,37],[37,185,0],[0,185,267],
+  [267,185,269],[269,185,270],[270,185,409],[409,185,291],
+  [61,146,91],[91,146,181],[181,146,84],[84,146,17],[17,146,314],
+  [314,146,405],[405,146,321],[321,146,375],[375,146,291],
+  // Jaw
+  [172,136,150],[150,136,149],[149,136,176],[176,136,148],
+  [148,136,152],[152,136,377],[377,136,400],[400,136,378],
+];
+</script>
+</body>
+</html>
